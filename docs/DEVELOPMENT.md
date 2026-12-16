@@ -26,7 +26,8 @@ The loop also:
 
 - nudges (up to twice) when the model says it is done but the geometry did not change (not for a question);
 - detects a script repeated with the same result and says so, stops after five repeats;
-- caps the reply length and gives a turn 300 seconds before asking for a final answer;
+- caps the reply length and gives a turn 300 seconds before asking for a final answer; a chain of cut replies (a
+  model that loops in its thinking) counts too;
 - marks an answer whose last `check()` failed, so the user sees the part may not match.
 
 The user's text is never changed; only the copy sent to the model gets additions:
@@ -40,6 +41,19 @@ The user's text is never changed; only the copy sent to the model gets additions
 **English and Russian are supported at the same level.** Every word list, hint or loop text that
 understands one language has its counterpart in the other; a one-language rule is a bug. The model
 answers in the language of the request.
+
+## The model servers
+
+The agent talks to its model through `chat()`, `version()`, `tags()`, `show()` and `ps()` in the shape of Ollama's
+API (`model_server.py` holds the shared HTTP request and its cancelling). `ollama.py` passes them on;
+`llama_server.py` translates to llama-server's `/v1/chat/completions` and reads the model's abilities from
+`/props`. `models.connect()` picks llama-server when `LLAMA_SERVER` holds an address (`--llama-server` sets it),
+otherwise Ollama, so the tools below run against either one:
+
+    LLAMA_SERVER=127.0.0.1:8080 python tools/run_cases.py --tag my-run --think cases/basics_dev.json
+
+Inkling 2 Mini has no switch for its thinking: in fast mode its hidden thinking hit the 1200-token cap in 9 of 37
+replies. `show()` reports such a model as `always_thinks`, and it always gets the cap of thinking mode.
 
 ## The helpers
 

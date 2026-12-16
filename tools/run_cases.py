@@ -32,8 +32,7 @@ from fusion_agent.agent import TUNED_MODEL, Agent, load_prompt, loggable, must, 
 from fusion_agent.cad_api import CAD_PRELUDE  # noqa: E402
 from fusion_agent import images  # noqa: E402
 from fusion_agent.fusion_mcp import FusionMcp  # noqa: E402
-from fusion_agent.models import model_info  # noqa: E402
-from fusion_agent.ollama import Ollama  # noqa: E402
+from fusion_agent.models import connect, model_in_use, model_info  # noqa: E402
 from fusion_agent.session import DesignSession, new_session_id  # noqa: E402
 
 CACHE_PATH = os.path.join(APP_ROOT, "cases", "expected_signatures.json")
@@ -186,7 +185,7 @@ def expected_signature(bench, case, cache):
     return signature
 
 
-def run_case(bench, case, cache, ollama, details, args, system_prompt, out_dir):
+def run_case(bench, case, cache, server, details, args, system_prompt, out_dir):
     started = time.time()
     try:
         expected = expected_signature(bench, case, cache)
@@ -198,7 +197,8 @@ def run_case(bench, case, cache, ollama, details, args, system_prompt, out_dir):
     record = {"id": case["id"], "prompt": case["prompt"], "expected": expected}
     bench.fresh_design(case)
     try:
-        agent = Agent(bench.fusion, ollama, bench.session.session_id, model=args.model, think=args.think,
+        agent = Agent(bench.fusion, server, bench.session.session_id, model=args.model,
+                      think=args.think or details["always_thinks"],
                       has_vision=details["has_vision"], has_thinking=details["has_thinking"],
                       system_prompt=system_prompt, temperature=args.temperature)
         pictures = []
@@ -295,14 +295,15 @@ def main():
         raise SystemExit("--tag is required")
     out_dir = os.path.join(APP_ROOT, "results", args.tag)
     os.makedirs(out_dir, exist_ok=True)
-    ollama = Ollama()
-    details = model_info(ollama, args.model)
+    server = connect()
+    args.model = model_in_use(server, args.model)
+    details = model_info(server, args.model)
     if details is None:
         raise SystemExit("%s is not installed" % args.model)
     system_prompt = load_prompt(args.prompt)
     records = []
     for case in cases:
-        records.append(run_case(bench, case, cache, ollama, details, args, system_prompt, out_dir))
+        records.append(run_case(bench, case, cache, server, details, args, system_prompt, out_dir))
         write_summary(records, out_dir, args)
     passed = write_summary(records, out_dir, args)
     seconds = [record["seconds"] for record in records]

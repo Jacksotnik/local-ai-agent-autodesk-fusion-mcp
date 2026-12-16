@@ -273,7 +273,7 @@ class FakeFusion:
 class DocumentGuardTest(unittest.TestCase):
     def run_model_script(self, script):
         fusion = FakeFusion()
-        model_agent = agent.Agent(fusion, ollama=None, session_id="s", system_prompt="x")
+        model_agent = agent.Agent(fusion, server=None, session_id="s", system_prompt="x")
         call = {"function": {"name": "fusion_script", "arguments": {"script": script}}}
         return model_agent.run_tool(call, []), fusion.scripts
 
@@ -303,7 +303,7 @@ class CutRepliesTest(unittest.TestCase):
 
     def run_turn(self, budget_seconds):
         model = self.CutModel()
-        model_agent = agent.Agent(FakeFusion(), ollama=model, session_id="s", system_prompt="x")
+        model_agent = agent.Agent(FakeFusion(), server=model, session_id="s", system_prompt="x")
         model_agent.signature = lambda: {"bodies": []}
         with mock.patch.object(agent, "TURN_BUDGET_SECONDS", budget_seconds):
             result = model_agent._agent_turn({"bodies": []})

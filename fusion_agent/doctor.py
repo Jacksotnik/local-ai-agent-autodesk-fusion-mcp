@@ -6,9 +6,9 @@ import subprocess
 import sys
 
 from fusion_agent import fusion_scripts, models, term
-from fusion_agent.agent import TUNED_MODEL
+from fusion_agent.agent import NUM_CTX, TUNED_MODEL
 from fusion_agent.fusion_mcp import FUSION_URL, FusionMcp, FusionUnavailable
-from fusion_agent.ollama import Ollama, OllamaError
+from fusion_agent.model_server import ModelServerError, ModelServerUnavailable
 
 OK, WARN, FAIL, SKIP = "ok", "warn", "fail", "skip"
 
@@ -46,6 +46,12 @@ def ollama_hint(base_url):
     if base_url != "http://127.0.0.1:11434":
         steps.append("The app looks for Ollama at %s (from OLLAMA_HOST)." % base_url)
     return steps
+
+
+def llama_server_hint(base_url):
+    return ["Start llama-server (llama.cpp) with a model that can call tools, e.g.: "
+            "llama-server -m model.gguf --mmproj mmproj.gguf -c %d" % NUM_CTX,
+            "The app looks for it at %s (from --llama-server or LLAMA_SERVER). Without them it uses Ollama." % base_url]
 
 
 MODEL_UNUSABLE = "model_unusable"
@@ -139,7 +145,7 @@ class Doctor:
 
     def __init__(self, model=TUNED_MODEL):
         self.model = model
-        self.ollama = Ollama()
+        self.server = models.connect()
         self.fusion = None
         self.model_details = None
         self.usable_models = []
@@ -147,15 +153,17 @@ class Doctor:
 
     def run(self, include_document=True):
         results = [self.check_python()]
-        ollama_result = self.check_ollama()
-        results.append(ollama_result)
-        if ollama_result.status == OK:
+        server_result = self.check_server()
+        results.append(server_result)
+        if server_result.status != OK:
+            results.append(CheckResult("Model", SKIP, "needs %s" % self.server.name))
+        elif self.server.is_llama_server:
+            results.append(self.check_served_model())
+        else:
             model_result = self.check_model()
             results.append(model_result)
             if model_result.status in (OK, WARN):
                 results.append(self.check_memory())
-        else:
-            results.append(CheckResult("Model", SKIP, "needs Ollama"))
         results.extend(self.check_fusion())
         if include_document and self.fusion is not None:
             results.append(self.check_document())
@@ -168,20 +176,47 @@ class Doctor:
                                ["Install Python 3.10 or newer and run the launcher again."], is_blocking=True)
         return CheckResult("Python", OK, "Python %s" % version)
 
-    def check_ollama(self):
+    def check_server(self):
+        name, base_url = self.server.name, self.server.base_url
+        hint = llama_server_hint(base_url) if self.server.is_llama_server else ollama_hint(base_url)
         try:
-            version = self.ollama.version()
-        except OllamaError:
-            return CheckResult("Ollama", FAIL, "Ollama does not answer at %s" % self.ollama.base_url,
-                               ollama_hint(self.ollama.base_url), is_blocking=True)
-        return CheckResult("Ollama", OK, "Ollama %s at %s" % (version, self.ollama.base_url))
+            version = self.server.version()
+        except ModelServerUnavailable:
+            return CheckResult(name, FAIL, "%s does not answer at %s" % (name, base_url), hint, is_blocking=True)
+        except ModelServerError as error:
+            # llama-server says "Loading model" here until the model is in memory.
+            return CheckResult(name, FAIL, "%s at %s is not ready: %s" % (name, base_url, error), hint,
+                               is_blocking=True)
+        return CheckResult(name, OK, "%s %s at %s" % (name, version, base_url))
+
+    def check_served_model(self):
+        """The one model llama-server runs: its start arguments decide what the app can do with it."""
+        try:
+            self.model = models.model_in_use(self.server, self.model)
+            details = models.model_info(self.server, self.model)
+            context_size = self.server.context_size()
+        except ModelServerError as error:
+            return CheckResult("Model", FAIL, "could not read the model: %s" % error, is_blocking=True)
+        if details is None or not details["has_tools"]:
+            return CheckResult("Model", FAIL, "%s cannot call tools" % self.model,
+                               ["Restart llama-server with a model that can call tools."], is_blocking=True)
+        self.model_details = details
+        size = models.gigabytes(details["size"])
+        if context_size and context_size < NUM_CTX:
+            return CheckResult("Model", WARN, "%s (%s): its context is %d tokens, the app counts on %d" % (
+                self.model, size, context_size, NUM_CTX), ["Restart llama-server with -c %d." % NUM_CTX])
+        if not details["has_vision"]:
+            return CheckResult("Model", WARN, "%s (%s): no vision, so pictures and screenshots are off" % (
+                self.model, size), ["If the model has a projector file, restart llama-server with --mmproj <file>."])
+        return CheckResult("Model", OK, "%s (%s), tools and vision; the prompt was tuned on %s" % (
+            self.model, size, TUNED_MODEL))
 
     def check_model(self):
         try:
-            details = models.model_info(self.ollama, self.model)
+            details = models.model_info(self.server, self.model)
             if details is None or not details["has_tools"]:
-                self.usable_models = models.tool_models(self.ollama)
-        except OllamaError as error:
+                self.usable_models = models.tool_models(self.server)
+        except ModelServerError as error:
             return CheckResult("Model", FAIL, "could not read the models: %s" % error, is_blocking=True)
         if details is None or not details["has_tools"]:
             if details is None:
@@ -201,8 +236,8 @@ class Doctor:
     def check_memory(self):
         size = self.model_details["size"] if self.model_details else 0
         try:
-            loaded = self.ollama.ps()
-        except OllamaError:
+            loaded = self.server.ps()
+        except ModelServerError:
             loaded = []
         for entry in loaded:
             if models.normalize(str(entry.get("name", ""))) != models.normalize(self.model):

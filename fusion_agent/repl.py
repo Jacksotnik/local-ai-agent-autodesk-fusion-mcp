@@ -13,7 +13,7 @@ import time
 from fusion_agent import __version__, config, console, display, doctor, fusion_scripts, images, models, term
 from fusion_agent.agent import TUNED_MODEL, Agent, AgentListener, NUM_CTX, TurnCancelled, must
 from fusion_agent.fusion_mcp import FusionUnavailable
-from fusion_agent.ollama import OllamaError
+from fusion_agent.model_server import ModelServerError
 from fusion_agent.session import DesignSession, SessionLog, new_session_id
 
 COMMANDS = [
@@ -297,7 +297,8 @@ class App:
         self.labels = InputLabels()
         self.log = None
         self.fusion = None
-        self.ollama = None
+        self.server = None
+        self.model = self.settings["model"]  # the one in use; llama-server brings its own
         self.design = None
         self.agent = None
         self.model_details = None
@@ -315,29 +316,31 @@ class App:
         if self.is_interactive:
             console.take_ctrl_c_as_key()
         try:
-            checks = doctor.wait_until_ready(self.settings["model"], read_line=read_answer,
+            checks = doctor.wait_until_ready(self.model, read_line=read_answer,
                                              include_document=not self.args.new, choose_model=self.pick_model)
         except (KeyboardInterrupt, EOFError):
             print()
             return 130
         self.fusion = checks.fusion
-        self.ollama = checks.ollama
+        self.server = checks.server
+        self.model = checks.model
         self.model_details = checks.model_details
-        if checks.model != self.settings["model"]:
-            self.settings["model"] = checks.model
+        if self.model != self.settings["model"] and not self.server.is_llama_server:
+            self.settings["model"] = self.model
             config.save_settings(self.settings)
         session_folder = config.new_session_dir()
         self.log = SessionLog(session_folder)
         session_id = new_session_id()
         self.design = DesignSession(self.fusion, session_id)
-        self.agent = Agent(self.fusion, self.ollama, session_id, model=self.settings["model"],
-                           think=self.settings["think"] and self.model_details["has_thinking"],
+        is_thinking_on = self.settings["think"] and self.model_details["has_thinking"]
+        self.agent = Agent(self.fusion, self.server, session_id, model=self.model,
+                           think=is_thinking_on or self.model_details["always_thinks"],
                            has_vision=self.model_details["has_vision"],
                            has_thinking=self.model_details["has_thinking"], listener=TurnPrinter(self))
         if self.settings["think"] and not self.model_details["has_thinking"]:
-            print("The model %s cannot think: thinking is off." % self.settings["model"])
-        self.log.write("start", version=__version__, session_id=session_id, model=self.settings["model"],
-                       think=self.agent.think, platform=sys.platform)
+            print("The model %s cannot think: thinking is off." % self.model)
+        self.log.write("start", version=__version__, session_id=session_id, server=self.server.name,
+                       model=self.model, think=self.agent.think, platform=sys.platform)
 
         if self.args.new:
             self.open_new_design()
@@ -397,7 +400,7 @@ class App:
 
     def print_banner(self, session_folder):
         mode = " · thinking on" if self.agent.think else ""
-        print("Model %s%s. Session files: %s" % (self.settings["model"], mode, session_folder))
+        print("Model %s%s. Session files: %s" % (self.model, mode, session_folder))
         print(term.paint("Type a request in any language. /help lists the commands. "
                          "Ctrl+C stops an answer, Ctrl+D quits.", term.GREY))
         print(term.paint("Examples: \"Make a plate 80 by 50 mm, 6 mm thick, with four 6 mm holes\", "
@@ -408,7 +411,7 @@ class App:
     # --- Input ----------------------------------------------------------------------------------
 
     def prompt_text(self):
-        name = models.short_name(self.settings["model"])
+        name = models.short_name(self.model)
         parts = [("ansicyan", name)]
         if self.agent.think:
             parts.append(("ansiyellow", " think"))
@@ -487,7 +490,7 @@ class App:
             return
         if attachments and not self.agent.has_vision:
             print("The model %s cannot see pictures: the request was not sent. Remove the picture or "
-                  "switch the model (/model)." % self.settings["model"])
+                  "switch the model (/model)." % self.model)
             self.pending_input = line
             return
         if not self.ensure_design():
@@ -653,9 +656,9 @@ class App:
         if isinstance(error, FusionUnavailable):
             self.report_fusion_lost(error)
             return
-        if isinstance(error, OllamaError):
-            self.log.write("error", kind="ollama", message=str(error))
-            print("Ollama: %s" % error)
+        if isinstance(error, ModelServerError):
+            self.log.write("error", kind=self.server.name, message=str(error))
+            print("%s: %s" % (self.server.name, error))
             return
         self.log.write("error", kind=type(error).__name__, message=str(error))
         print("Error: %s: %s" % (type(error).__name__, error))
@@ -742,8 +745,8 @@ class App:
             handler(argument)
         except FusionUnavailable as error:
             self.report_fusion_lost(error)
-        except OllamaError as error:
-            print("Ollama: %s" % error)
+        except ModelServerError as error:
+            print("%s: %s" % (self.server.name, error))
         return True
 
     def cmd_help(self, argument):
@@ -802,28 +805,32 @@ class App:
         print("Attached %s: now type what to do with it." % ", ".join(labels))
 
     def cmd_model(self, argument):
+        if self.server.is_llama_server:
+            print("llama-server runs one model: %s. For another one, restart llama-server with it." % self.model)
+            return
         if not argument:
             self.list_models()
             return
         self.switch_model(argument)
 
     def list_models(self):
-        found = models.tool_models(self.ollama)
+        found = models.tool_models(self.server)
         if not found:
             print("No installed model can call tools.")
             return
-        print_model_rows(found, current=self.settings["model"], numbered=False)
+        print_model_rows(found, current=self.model, numbered=False)
         print("Switch with /model <name>. The prompt was tuned on %s." % TUNED_MODEL)
 
     def switch_model(self, name):
-        info = models.model_info(self.ollama, name)
+        info = models.model_info(self.server, name)
         if info is None:
             print("%s is not installed. /model lists the installed models." % name)
             return
         if not info["has_tools"]:
             print("%s cannot call tools, so it cannot work in Fusion." % info["name"])
             return
-        self.settings["model"] = info["name"]
+        self.model = info["name"]
+        self.settings["model"] = self.model
         self.model_details = info
         self.agent.set_model(info["name"], info["has_vision"], info["has_thinking"])
         if self.agent.think and not info["has_thinking"]:
@@ -856,7 +863,10 @@ class App:
         if value is None:
             return
         if value and not self.agent.has_thinking:
-            print("%s cannot think." % self.settings["model"])
+            print("%s cannot think." % self.model)
+            return
+        if not value and self.model_details["always_thinks"]:
+            print("%s always thinks: it has no switch for that." % self.model)
             return
         self.agent.think = value
         self.settings["think"] = value
@@ -929,5 +939,5 @@ class App:
             print("Could not open it: %s" % error)
 
     def cmd_doctor(self, argument):
-        results = doctor.Doctor(self.settings["model"]).run()
+        results = doctor.Doctor(self.model).run()
         doctor.print_results(results)

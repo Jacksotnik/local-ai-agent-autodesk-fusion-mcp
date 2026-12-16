@@ -79,9 +79,9 @@ def problems_of(task, signature):
 
 
 def run_selftest(model):
-    print("fusion-agent self-test, model %s" % model)
     checks = doctor.Doctor(model)
     results = checks.run(include_document=False)
+    print("fusion-agent self-test, model %s" % checks.model)
     blocking = [result for result in results if result.blocks_start]
     if blocking:
         doctor.print_results(results)
@@ -96,7 +96,8 @@ def run_selftest(model):
     try:
         for group in GROUPS:
             session.new_design(is_selftest=True)
-            agent = Agent(checks.fusion, checks.ollama, session.session_id, model=model, think=False,
+            agent = Agent(checks.fusion, checks.server, session.session_id, model=checks.model,
+                          think=details["always_thinks"],
                           has_vision=details["has_vision"], has_thinking=details["has_thinking"],
                           listener=AgentListener())
             for task in group:

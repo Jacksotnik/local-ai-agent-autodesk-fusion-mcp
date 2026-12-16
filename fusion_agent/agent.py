@@ -14,7 +14,7 @@ from importlib import resources
 
 from fusion_agent import fusion_scripts
 from fusion_agent.cad_api import CAD_PRELUDE
-from fusion_agent.ollama import OllamaCancelled
+from fusion_agent.model_server import ModelServerCancelled
 
 TUNED_MODEL = "gemma4-12b:q8_0"
 NUM_CTX = 32768
@@ -459,10 +459,10 @@ def call_stats(response, seconds, tool_calls):
 class Agent:
     """One conversation with the model about the session design."""
 
-    def __init__(self, fusion, ollama, session_id, model=TUNED_MODEL, think=False, has_vision=True,
+    def __init__(self, fusion, server, session_id, model=TUNED_MODEL, think=False, has_vision=True,
                  has_thinking=True, system_prompt=None, listener=None, temperature=None):
         self.fusion = fusion
-        self.ollama = ollama
+        self.server = server
         self.session_id = session_id
         self.model = model
         self.think = think
@@ -489,7 +489,7 @@ class Agent:
     def cancel(self):
         """Ask the running turn to stop; safe to call from another thread."""
         self._cancel_event.set()
-        self.ollama.cancel()
+        self.server.cancel()
 
     def _check_cancelled(self):
         if self._cancel_event.is_set():
@@ -541,8 +541,8 @@ class Agent:
         if self.has_thinking:
             body["think"] = self.think
         try:
-            return self.ollama.chat(body, cancel_event=self._cancel_event)
-        except OllamaCancelled:
+            return self.server.chat(body, cancel_event=self._cancel_event)
+        except ModelServerCancelled:
             raise TurnCancelled() from None
 
     def turn(self, request, images=None):

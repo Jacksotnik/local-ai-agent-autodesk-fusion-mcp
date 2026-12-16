@@ -60,7 +60,7 @@ class CommandCompleter(Completer):
 
     def model_names(self):
         try:
-            return [info["name"] for info in models.tool_models(self.app.ollama)]
+            return [info["name"] for info in models.tool_models(self.app.server)]
         except Exception:
             return []
 

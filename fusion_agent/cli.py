@@ -1,12 +1,13 @@
 """Command line entry point: `fusion-agent [options] [command]`."""
 import argparse
+import os
 import sys
 
 from fusion_agent import __version__
 from fusion_agent import config
 from fusion_agent.doctor import run_doctor
 
-DESCRIPTION = ("A local model (Ollama) designs and edits parts in Autodesk Fusion through Fusion's MCP server. "
+DESCRIPTION = ("A local model (Ollama or llama-server) designs and edits parts in Autodesk Fusion through Fusion's MCP server. "
                "Run without a command to start the interactive session.")
 
 COMMANDS_HELP = """commands:
@@ -26,6 +27,9 @@ def build_parser():
                         help="doctor (see below)")
     parser.add_argument("--model", help="Ollama model that can call tools (default: the last one chosen; "
                         "recommended: Gemma 4 12B, the prompt was tuned on it)")
+    parser.add_argument("--llama-server", metavar="ADDRESS",
+                        help="use the model a running llama-server (llama.cpp) serves instead of Ollama, "
+                        "e.g. 127.0.0.1:8080; the LLAMA_SERVER variable does the same")
     parser.add_argument("--think", action="store_true",
                         help="slow, more accurate mode: the model thinks before answering")
     parser.add_argument("--verbose", action="store_true", help="show the scripts the model runs in Fusion")
@@ -50,6 +54,8 @@ def make_output_safe():
 def main(argv=None):
     make_output_safe()
     args = build_parser().parse_args(argv)
+    if args.llama_server:
+        os.environ["LLAMA_SERVER"] = args.llama_server  # models.connect() reads it
     model = args.model or config.load_settings()["model"]
     if args.command == "doctor":
         return run_doctor(model)

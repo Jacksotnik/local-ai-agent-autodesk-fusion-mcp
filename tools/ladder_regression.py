@@ -20,8 +20,7 @@ sys.path.insert(0, APP_ROOT)
 from fusion_agent import fusion_scripts  # noqa: E402
 from fusion_agent.agent import TUNED_MODEL, Agent, loggable, must  # noqa: E402
 from fusion_agent.fusion_mcp import FusionMcp  # noqa: E402
-from fusion_agent.models import model_info  # noqa: E402
-from fusion_agent.ollama import Ollama  # noqa: E402
+from fusion_agent.models import connect, model_in_use, model_info  # noqa: E402
 from fusion_agent.session import new_session_id  # noqa: E402
 
 
@@ -32,7 +31,7 @@ def load_ladder(ladder_dir):
     return run_ladder, fusion_side
 
 
-def run_case(case, by_id, cache, ladder, ladder_dir, fusion, ollama, details, model, out_dir):
+def run_case(case, by_id, cache, ladder, ladder_dir, fusion, server, details, model, out_dir):
     run_ladder, fusion_side = ladder
     started = time.time()
     expected = run_ladder.expected_signature(fusion, case, by_id, cache)
@@ -43,8 +42,8 @@ def run_case(case, by_id, cache, ladder, ladder_dir, fusion, ollama, details, mo
     must(fusion.run_script(fusion_scripts.mark_active_script(session_id, records_user_steps=False)), "mark")
     record = {"id": case["id"], "prompt": case["prompt"], "expected": expected}
     try:
-        agent = Agent(fusion, ollama, session_id, model=model, think=False, has_vision=details["has_vision"],
-                      has_thinking=details["has_thinking"])
+        agent = Agent(fusion, server, session_id, model=model, think=details["always_thinks"],
+                      has_vision=details["has_vision"], has_thinking=details["has_thinking"])
         images = None
         if case.get("image"):
             import base64
@@ -120,13 +119,14 @@ def main():
     out_dir = os.path.join(APP_ROOT, "results", args.tag)
     os.makedirs(out_dir, exist_ok=True)
     fusion = FusionMcp()
-    ollama = Ollama()
-    details = model_info(ollama, args.model)
+    server = connect()
+    args.model = model_in_use(server, args.model)
+    details = model_info(server, args.model)
     if details is None:
         raise SystemExit("%s is not installed" % args.model)
     records = []
     for case in selected:
-        records.append(run_case(case, by_id, cache, ladder, ladder_dir, fusion, ollama, details, args.model, out_dir))
+        records.append(run_case(case, by_id, cache, ladder, ladder_dir, fusion, server, details, args.model, out_dir))
         write_summary(records, out_dir, args)
     passed = write_summary(records, out_dir, args)
     seconds = [record["seconds"] for record in records]

@@ -51,6 +51,33 @@ requests; its numbers are under [Results](#results)). Gemma 4 12B stayed.
 
 The app never downloads or installs models. It checks what is installed and tells you what is missing.
 
+### llama-server instead of Ollama
+
+The app can also use the model a running `llama-server` (llama.cpp) serves. Start the server yourself, then
+give the app its address:
+
+```
+llama-server -m model.gguf --mmproj mmproj.gguf -c 32768 --port 8080
+fusion-agent --llama-server 127.0.0.1:8080
+```
+
+- The server runs one model, so `--model` and `/model` have no effect there. The context (at least 32768),
+  the sampling and the reasoning effort are the server's start arguments.
+- Vision needs the model's projector file (`--mmproj`).
+- A model whose thinking cannot be turned off is recognized by its chat template, and the app then always
+  gives its answers the longer limit of thinking mode.
+
+Measured through llama-server on 2026-12-16 with thinking on, one run each, on a 24 GB GPU (Qwen4: 24 + 16 GB):
+
+| Model | Basics, 15 | Time for the 15 |
+|---|---|---|
+| Inkling 2 Mini, UD-Q4_K_XL, `--reasoning-effort low` | 14/15 | 5 min |
+| Qwen4-35B-A3B, UD-Q4_K_XL, `--reasoning-effort high` | 13/15 | 7 min |
+| Gemma 4 31B, UD-Q4_K_XL | 13/15 | 13 min |
+
+The task all three missed is the one with the 0.03 mm artifact of its own reference. Inkling 2 Mini at medium
+effort also passed all 37 tasks of the plain-language set and of the set with your own models.
+
 ## Requirements
 
 | | |
@@ -58,7 +85,7 @@ The app never downloads or installs models. It checks what is installed and tell
 | OS | Windows 10/11. macOS launchers exist but are untested (see `docs/macos-checklist.md`). |
 | Python | 3.10 or newer, on the PATH (`python --version`). |
 | Autodesk Fusion | installed and running, with the **Fusion MCP Server** turned on (one checkbox, see below), a design open in the DESIGN workspace. |
-| Ollama | installed and running ([ollama.com/download](https://ollama.com/download)). |
+| Ollama | installed and running ([ollama.com/download](https://ollama.com/download)); or a running [llama-server](#llama-server-instead-of-ollama). |
 | Model | an Ollama model that can call tools; recommended **Gemma 4 12B Q8_0** (`ollama pull` the official GGUF from Hugging Face, e.g. `hf.co/ggml-org/gemma-4-12B-it-GGUF:Q8_0`). |
 | GPU | 16 GB of video memory for Gemma 4 12B Q8_0 fully on the GPU (it still works with less, partly on the CPU and slower). |
 | Internet | once, for the first start (two Python packages: `prompt_toolkit`, `Pillow`). |
@@ -79,6 +106,7 @@ MCP server, the active design) and prints numbered steps for anything missing; f
 
 ```
 fusion-agent [--model NAME] [--think] [--verbose] [--no-screenshots] [--new]
+fusion-agent --llama-server ADDRESS   # the model of a running llama-server instead of Ollama
 fusion-agent doctor        # only the startup checks, with a hint for each problem
 fusion-agent --selftest    # four quick tasks in new designs, pass/fail with seconds
 fusion-agent --version
@@ -218,5 +246,5 @@ How the tool is built and how a change is measured: [docs/DEVELOPMENT.md](docs/D
 | settings, input history | `%LOCALAPPDATA%\fusion-agent\` | `~/Library/Application Support/fusion-agent/` |
 | session log (requests, scripts, results, timings) and pictures | `...\fusion-agent\sessions\<date-time>\` | `.../fusion-agent/sessions/<date-time>/` |
 
-Environment variables: `OLLAMA_HOST`, `FUSION_MCP_URL`, `FUSION_AGENT_INLINE_IMAGES` (`off`, `sixel`,
+Environment variables: `OLLAMA_HOST`, `LLAMA_SERVER`, `FUSION_MCP_URL`, `FUSION_AGENT_INLINE_IMAGES` (`off`, `sixel`,
 `iterm`, `kitty`), `NO_COLOR`.
