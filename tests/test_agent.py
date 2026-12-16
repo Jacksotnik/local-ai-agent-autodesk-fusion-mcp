@@ -290,6 +290,39 @@ class DocumentGuardTest(unittest.TestCase):
         self.assertEqual(len(sent), 1)
 
 
+class CutRepliesTest(unittest.TestCase):
+    """A model that only gives replies cut by the cap (it loops in its thinking)."""
+
+    class CutModel:
+        def __init__(self):
+            self.call_count = 0
+
+        def chat(self, body, cancel_event=None):
+            self.call_count += 1
+            return {"message": {"role": "assistant", "content": ""}, "done_reason": "length"}
+
+    def run_turn(self, budget_seconds):
+        model = self.CutModel()
+        model_agent = agent.Agent(FakeFusion(), ollama=model, session_id="s", system_prompt="x")
+        model_agent.signature = lambda: {"bodies": []}
+        with mock.patch.object(agent, "TURN_BUDGET_SECONDS", budget_seconds):
+            result = model_agent._agent_turn({"bodies": []})
+        texts = [message["content"] for message in model_agent.messages if message["role"] == "user"]
+        return result, model.call_count, texts
+
+    def test_the_turn_budget_ends_a_chain_of_cut_replies(self):
+        result, call_count, texts = self.run_turn(budget_seconds=-1)
+        self.assertEqual(result["status"], "time_budget")
+        self.assertEqual(call_count, 2)
+        self.assertEqual(texts, [agent.TIME_UP_TEXT])
+
+    def test_within_the_budget_the_model_is_asked_for_a_shorter_reply(self):
+        result, call_count, texts = self.run_turn(budget_seconds=300)
+        self.assertEqual(result["status"], "max_calls")
+        self.assertEqual(call_count, agent.MAX_MODEL_CALLS)
+        self.assertEqual(set(texts), {agent.TOO_LONG_TEXT})
+
+
 class ShortNameTest(unittest.TestCase):
     def test_short_names(self):
         from fusion_agent.models import short_name

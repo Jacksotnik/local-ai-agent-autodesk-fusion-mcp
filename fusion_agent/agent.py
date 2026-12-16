@@ -608,8 +608,17 @@ class Agent:
             self.listener.model_call(stats)
 
             if response.get("done_reason") == "length" and not tool_calls:
+                if is_time_up:
+                    status = "time_budget"
+                    break
                 self.messages.append({"role": "assistant", "content": message.get("content", "")[:2000]})
-                self.messages.append({"role": "user", "content": too_long_text})
+                # A model that loops in its thinking gives one cut reply after another and never reaches the
+                # budget check below (Inkling 2 Mini spent 987 s on one part, 2026-12-16).
+                if time.time() - turn_started > TURN_BUDGET_SECONDS:
+                    is_time_up = True
+                    self.messages.append({"role": "user", "content": TIME_UP_TEXT})
+                else:
+                    self.messages.append({"role": "user", "content": too_long_text})
                 continue
 
             assistant = {"role": "assistant", "content": message.get("content", "")}
